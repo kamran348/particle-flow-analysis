@@ -1,16 +1,57 @@
 import numpy as np
+import pandas as pd
+import pytest
 
-from particleflow.analysis import calculate_flow_properties, summarize_field
-from particleflow.piv import VelocityField
+from particleflow.analysis import summarize_field
+from particleflow.config import GridConfig
+from particleflow.ptv import grid_segments
+from particleflow.selection import SEGMENT_COLUMNS
 
 
-def test_solid_body_rotation_curl_and_divergence():
-    # u = -y, v = x gives positive 2/s vorticity and zero divergence.
-    x, y = np.meshgrid(np.arange(4.0), np.arange(3.0, -1.0, -1.0))
-    u, v = -y, x
-    field = VelocityField(x, y, u, v, np.ones_like(u, bool), "mm", "mm/s")
-    result = calculate_flow_properties(field)
-    np.testing.assert_allclose(result.vorticity, 2.0, atol=1e-10)
-    np.testing.assert_allclose(result.divergence, 0.0, atol=1e-10)
-    summary = summarize_field(field, result)
-    assert summary["valid_vector_fraction"] == 1
+def test_opposing_velocities_cancel_vectors_but_not_speed():
+    segments = pd.DataFrame([
+        {"x_px": 10, "y_px": 10, "vx": 10, "vy": 0, "speed": 10, "dt_s": 0.1, "selected": True},
+        {"x_px": 10, "y_px": 10, "vx": -10, "vy": 0, "speed": 10, "dt_s": 0.1, "selected": True},
+    ])
+    field = grid_segments(segments, (64, 64), GridConfig(cell_size_px=32))
+    assert field.valid.sum() == 1
+    assert field.u[0, 0] == 0
+    assert field.mean_speed[0, 0] == 10
+    summary = summarize_field(field, segments)
+    assert summary["mean_speed"] == 10
+    assert summary["mean_u"] == 0
+
+
+def test_time_weighting_handles_gaps_and_excludes_rejected_segments():
+    segments = pd.DataFrame([
+        {"x_px": 10, "y_px": 10, "vx": 10, "vy": 0, "speed": 10, "dt_s": 0.1, "selected": True},
+        {"x_px": 10, "y_px": 10, "vx": 20, "vy": 0, "speed": 20, "dt_s": 0.3, "selected": True},
+        {"x_px": 10, "y_px": 10, "vx": 999, "vy": 0, "speed": 999, "dt_s": 1.0, "selected": False},
+    ])
+    field = grid_segments(segments, (64, 64), GridConfig(cell_size_px=32))
+    assert field.u[0, 0] == pytest.approx(17.5)
+    assert field.duration_s[0, 0] == pytest.approx(0.4)
+    assert field.sample_count[0, 0] == 2
+    assert summarize_field(field, segments)["mean_speed"] == pytest.approx(17.5)
+
+
+def test_grid_covers_image_borders_and_scales_positions():
+    segments = pd.DataFrame([
+        {"x_px": 99, "y_px": 69, "vx": 2, "vy": 1, "speed": np.sqrt(5), "dt_s": 1, "selected": True},
+    ])
+    field = grid_segments(segments, (70, 100), GridConfig(cell_size_px=32, min_samples=1), 0.1)
+    assert field.u.shape == (3, 4)
+    assert field.valid[-1, -1]
+    assert field.x[0, 0] == pytest.approx(1.25)
+    assert field.position_unit == "mm" and field.velocity_unit == "mm/s"
+    assert np.isnan(field.u[0, 0])
+
+
+def test_empty_field_reports_null_statistics_and_missing_cells():
+    segments = pd.DataFrame(columns=SEGMENT_COLUMNS)
+    field = grid_segments(segments, (64, 64), GridConfig())
+    summary = summarize_field(field, segments)
+    assert summary["mean_speed"] is None
+    assert summary["max_speed"] is None
+    assert summary["valid_vector_fraction"] == 0
+    assert np.isnan(field.u).all()

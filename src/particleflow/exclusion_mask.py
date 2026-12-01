@@ -38,16 +38,3 @@ def build_exclusion_mask(frame: np.ndarray, config: ExclusionConfig) -> np.ndarr
             ).astype(bool)
         mask |= colored
     return mask
-
-
-def excluded_piv_windows(
-    mask: np.ndarray, field_shape: tuple[int, int], search_area_size: int, overlap: int
-) -> np.ndarray:
-    """Reject any search window containing an excluded pixel, including its edges."""
-    integral = cv2.integral(mask.astype(np.uint8))
-    stride = search_area_size - overlap
-    y0 = np.arange(field_shape[0])[:, None] * stride
-    x0 = np.arange(field_shape[1])[None, :] * stride
-    y1, x1 = y0 + search_area_size, x0 + search_area_size
-    covered = integral[y1, x1] - integral[y0, x1] - integral[y1, x0] + integral[y0, x0]
-    return covered > 0

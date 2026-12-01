@@ -1,70 +1,116 @@
-"""Command-line entry point: run from the project root using `python main.py`."""
+"""Run particle analysis from the project root."""
 
 from __future__ import annotations
 
 import argparse
 from dataclasses import replace
+from glob import glob
 import json
 from pathlib import Path
 
 from particleflow.config import load_config
-from particleflow.pipeline import export_tracking_flow, run_pipeline, run_tracking
+from particleflow.pipeline import export_tracking_flow, preview_detection, run_pipeline
+from particleflow.synthetic import create_demo_video
+
+
+def _video_paths(arguments: list[str] | None, default: Path) -> list[Path]:
+    if not arguments:
+        return [default]
+    paths = []
+    for value in arguments:
+        matches = sorted(glob(value)) if any(c in value for c in "*?[") else [value]
+        if not matches:
+            raise ValueError(f"No videos matched: {value}")
+        for match in matches:
+            path = Path(match)
+            if path.resolve() not in {p.resolve() for p in paths}:
+                paths.append(path)
+    return paths
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Particle flow analysis")
+    parser = argparse.ArgumentParser(description="Measure particles by size, brightness and speed (PTV).")
     commands = parser.add_subparsers(dest="command", required=True)
-
-    demo = commands.add_parser("demo", help="Generate a synthetic particle video")
+    for name in ("analyze", "track"):
+        command = commands.add_parser(name, help=(
+            "Analyze particles and export flow plots" if name == "analyze"
+            else "Analyze particles and also render the selected-particle replay"))
+        command.add_argument("--config", default="configs/default.toml")
+        command.add_argument("--video", nargs="+", help="AVI/MP4/WMV paths or quoted wildcard patterns")
+        command.add_argument("--output", help="Output folder; multiple videos get separate subfolders")
+        command.add_argument("--step", type=int, help="Override video.step")
+        command.add_argument("--stop-frame", type=int, help="Exclusive stop frame; 0 means the end")
+        command.add_argument("--replay", action="store_true", help="Also save tracking.avi")
+        command.add_argument("--trail-length", type=int, default=20)
+        if name == "track":
+            command.add_argument("--flow", action="store_true", help=argparse.SUPPRESS)
+    preview = commands.add_parser("preview", help="Inspect detections and brightness/size distributions on one frame")
+    preview.add_argument("--config", default="configs/default.toml")
+    preview.add_argument("--video", help="Override video.path")
+    preview.add_argument("--frame", type=int, help="Source frame index (default: video.start_frame)")
+    preview.add_argument("--output", help="Output folder (default: results/<video name>/preview)")
+    flow = commands.add_parser("flow", help="Recreate flow plots from a new saved analysis, without decoding the video")
+    flow.add_argument("--tracking-dir", required=True)
+    flow.add_argument("--output", default="results/reused-flow")
+    flow.add_argument("--config", help="Override only selection/grid settings; retain saved calibration and tracking")
+    demo = commands.add_parser("demo", help="Generate a noisy, shimmering synthetic particle video")
     demo.add_argument("--output", default="data/raw/particles.avi")
-
-    analyze = commands.add_parser("analyze", help="Analyze flow with PIV or consistent particle tracks")
-    analyze.add_argument("--config", default="configs/default.toml")
-    analyze.add_argument("--output", default="results/run1")
-    analyze.add_argument("--track", action="store_true", help="Enable optional Trackpy tracking")
-
-    track = commands.add_parser("track", help="Save particle IDs and trails over the video (PTV only)")
-    track.add_argument("--config", default="configs/default.toml")
-    track.add_argument("--output", default="results/tracking")
-    track.add_argument("--step", type=int, default=1,
-                       help="Track every Nth frame; defaults to 1, overriding config video.step")
-    track.add_argument("--stop-frame", type=int, default=None,
-                       help="Exclusive stop frame; 0 means the end (default: use config)")
-    track.add_argument("--trail-length", type=int, default=20,
-                       help="Trail duration in selected frames (default: 20)")
-    track.add_argument("--flow", action="store_true",
-                       help="Also save vector fields, speed maps and streamlines from these tracks")
-
-    flow = commands.add_parser("flow", help="Create flow plots from an existing tracking run")
-    flow.add_argument("--tracking-dir", required=True,
-                      help="Folder containing trajectories.csv and tracking_summary.json")
-    flow.add_argument("--output", default="results/tracking-flow")
-
     args = parser.parse_args()
-    if args.command == "analyze":
+    try:
+        if args.command == "demo":
+            path = create_demo_video(args.output)
+            print(f"Created: {path}")
+            return
+        if args.command == "flow":
+            overrides = load_config(args.config) if args.config else None
+            summary = export_tracking_flow(args.tracking_dir, args.output, selection_config=overrides)
+            print(json.dumps(summary, indent=2, allow_nan=False))
+            print(f"Saved outputs in: {args.output}")
+            return
         config = load_config(args.config)
-        if args.track:
-            config = replace(config, tracking=replace(config.tracking, enabled=True))
-        summary = run_pipeline(config, args.output)
-        print(json.dumps(summary, indent=2))
-        print(f"Saved outputs in: {args.output}")
-    elif args.command == "track":
-        config = load_config(args.config)
-        video = replace(config.video, step=args.step)
+        if args.command == "preview":
+            if args.video:
+                config = replace(config, video=replace(config.video, path=Path(args.video)))
+            output = args.output or Path("results") / config.video.path.stem / "preview"
+            summary = preview_detection(config, output, args.frame)
+            print(json.dumps(summary, indent=2, allow_nan=False))
+            print(f"Detection preview: {Path(output) / 'detection_preview.png'}")
+            return
+        video = config.video
+        if args.step is not None:
+            video = replace(video, step=args.step)
         if args.stop_frame is not None:
             video = replace(video, stop_frame=args.stop_frame)
-        config = replace(config, video=video, tracking=replace(config.tracking, enabled=True))
-        print("Detecting and linking particles, then rendering the tracking replay...")
-        summary = run_tracking(config, args.output, trail_length=args.trail_length,
-                               export_flow=args.flow)
-        print(json.dumps(summary, indent=2))
-        print(f"Open the replay: {Path(args.output) / 'tracking.avi'}")
-        if args.flow:
-            print(f"Saved flow plots and velocity fields in: {args.output}")
-    elif args.command == "flow":
-        summary = export_tracking_flow(args.tracking_dir, args.output)
-        print(json.dumps(summary, indent=2))
-        print(f"Saved flow plots and velocity fields in: {args.output}")
+        config = replace(config, video=video)
+        paths = _video_paths(args.video, config.video.path)
+        # Disambiguate videos with the same filename in different directories.
+        names, used = [], set()
+        for path in paths:
+            name, number = path.stem, 1
+            while name.casefold() in used:
+                number += 1
+                name = f"{path.stem}_{number}"
+            used.add(name.casefold())
+            names.append(name)
+        failures = []
+        for path, name in zip(paths, names):
+            current = replace(config, video=replace(config.video, path=path))
+            output = (Path(args.output) / name if args.output and len(paths) > 1
+                      else Path(args.output) if args.output else Path("results") / name)
+            try:
+                summary = run_pipeline(current, output, replay=args.replay or args.command == "track",
+                                       trail_length=args.trail_length)
+                print(json.dumps(summary, indent=2, allow_nan=False))
+                print(f"Saved outputs in: {output}")
+            except (ValueError, OSError) as exc:
+                if len(paths) == 1:
+                    raise
+                failures.append(f"{path}: {exc}")
+                print(f"Failed: {path}: {exc}")
+        if failures:
+            parser.exit(1, "Some videos failed:\n" + "\n".join(failures) + "\n")
+    except (ValueError, OSError) as exc:
+        parser.exit(1, f"Error: {exc}\n")
 
 
 if __name__ == "__main__":

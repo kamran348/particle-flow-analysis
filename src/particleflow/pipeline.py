@@ -1,319 +1,227 @@
-"""Orchestrate PIV/PTV measurements and exports."""
+"""One particle-tracking pipeline for analysis, replay and saved-track reuse."""
 
 from __future__ import annotations
 
+from dataclasses import replace
+from collections import Counter
+from datetime import datetime, timezone
 from pathlib import Path
-from dataclasses import asdict, replace
 import json
 
-import cv2
 import numpy as np
 import pandas as pd
 
-from .analysis import calculate_flow_properties, summarize_field
-from .config import (
-    AppConfig, CalibrationConfig, ConsistencyConfig, ExclusionConfig, PIVConfig,
-    PreprocessingConfig, TrackingConfig, VideoConfig,
-)
-from .consistency import filter_consistent_tracks
-from .exclusion_mask import build_exclusion_mask
-from .piv import VelocityField, compute_piv_pair
-from .plotting import save_plots
-from .preprocessing import preprocess_frame
-from .ptv import compute_track_pair
-from .tracking import TRACK_COLUMNS, track_particles
+from . import __version__
+from .analysis import summarize_field
+from .config import AppConfig, config_from_dict
+from .plotting import save_detection_preview, save_particle_properties, save_plots
+from .ptv import grid_segments
+from .selection import select_particles
+from .tracking import TRACK_COLUMNS, detect_particles, track_particles
 from .tracking_video import save_tracking_video
-from .video import VideoInfo, get_video_info, iter_frames
+from .video import get_video_info, iter_frames
 
 
-def _prepare_tracks(config: AppConfig, fps: float, output_dir: Path) -> tuple[pd.DataFrame, dict]:
-    """Link once, inspecting every source frame when consistency is enabled."""
-    video = replace(config.video, step=1) if config.consistency.enabled else config.video
-    source_frames = []
+def _write_json(path: Path, value: dict) -> None:
+    with path.open("w", encoding="utf-8") as handle:
+        json.dump(value, handle, indent=2, allow_nan=False)
 
-    def frames():
-        for source_frame, image in iter_frames(video):
-            source_frames.append(source_frame)
-            yield source_frame, image
 
-    print("Detecting and linking particle candidates...", flush=True)
-    tracks = track_particles(
-        frames(), fps, config.preprocessing, config.tracking,
-        config.calibration.mm_per_pixel, exclusion=config.exclusion,
+def _property_summary(particles: pd.DataFrame) -> dict:
+    result = {}
+    for name in ("median_size_px", "median_brightness", "median_speed"):
+        values = particles[name].dropna().to_numpy(float)
+        values = values[np.isfinite(values)]
+        result[name] = dict(zip(("min", "p10", "median", "p90", "max"),
+                                map(float, np.percentile(values, [0, 10, 50, 90, 100])))) if len(values) else None
+    return result
+
+
+def _rejections(table: pd.DataFrame) -> dict:
+    return dict(Counter(reason for text in table.rejection_reason.fillna("")
+                        for reason in text.split(";") if reason))
+
+
+def _output_folder(output_dir: str | Path, video: Path) -> Path:
+    output = Path(output_dir)
+    summary = output / "summary.json"
+    if summary.exists():
+        with summary.open(encoding="utf-8") as handle:
+            previous = json.load(handle)
+        previous_video = previous.get("source", {}).get("absolute_path", previous.get("video"))
+        if previous_video and Path(previous_video).resolve() != video.resolve():
+            raise ValueError(f"{output} contains results for a different video. Choose another --output folder.")
+    output.mkdir(parents=True, exist_ok=True)
+    return output
+
+
+def _export(config: AppConfig, output: Path, tracks: pd.DataFrame,
+            source: dict, diagnostics: pd.DataFrame) -> tuple[dict, pd.DataFrame]:
+    shape = (source["height"], source["width"])
+    annotated, particles, segments = select_particles(tracks, config, shape)
+    annotated.to_csv(output / "trajectories.csv", index=False)
+    particles.to_csv(output / "particles.csv", index=False)
+    segments.to_csv(output / "velocity_segments.csv", index=False)
+    diagnostics.to_csv(output / "frame_diagnostics.csv", index=False)
+    field = grid_segments(segments, shape, config.grid, config.calibration.mm_per_pixel)
+    plots = save_plots(field, output, Path(config.video.path).name)
+    save_particle_properties(particles, output, field.velocity_unit)
+    np.savez_compressed(
+        output / "velocity_field.npz", x=field.x, y=field.y, u=field.u, v=field.v,
+        mean_particle_speed=field.mean_speed, vector_speed=np.hypot(field.u, field.v),
+        sample_count=field.sample_count, duration_s=field.duration_s, valid=field.valid,
     )
-    details = {
-        **asdict(config.consistency),
-        "candidate_particles": int(tracks["particle"].nunique()),
-        "candidate_detections": len(tracks),
-        "inspected_frames": len(source_frames),
-        "detection_step": video.step,
+    pd.DataFrame({
+        "x": field.x.ravel(), "y": field.y.ravel(), "u": field.u.ravel(),
+        "v": field.v.ravel(), "mean_particle_speed": field.mean_speed.ravel(),
+        "vector_speed": np.hypot(field.u, field.v).ravel(),
+        "sample_count": field.sample_count.ravel(), "duration_s": field.duration_s.ravel(),
+        "valid": field.valid.ravel(),
+    }).to_csv(output / "velocity_field.csv", index=False)
+    selected_segments = int(segments.selected.astype(bool).sum())
+    if tracks.empty:
+        status = "no_detections"
+    elif selected_segments == 0:
+        status = "no_selected_movement"
+    elif not field.valid.any():
+        status = "insufficient_grid_samples"
+    else:
+        status = "ok"
+    notes = []
+    if config.calibration.mm_per_pixel == 0:
+        notes.append("Uncalibrated: positions are px and speeds are px/s.")
+    if not diagnostics.empty and (diagnostics.detections == 0).any():
+        notes.append("Some processed frames have no detections; inspect frame_diagnostics.csv.")
+    if status != "ok":
+        notes.append("Inspect particles.csv, velocity_segments.csv and the original detection preview; "
+                     "adjust detection, selection or grid settings.")
+    if not plots["streamlines_drawn"]:
+        notes.append("The measured grid cannot support streamlines; missing cells are not interpolated.")
+    summary = {
+        "schema_version": 2, "software_version": __version__,
+        "created_utc": datetime.now(timezone.utc).isoformat(),
+        "status": status, "video": str(config.video.path), "source": source,
+        "analysis_method": "ptv", "time_averaged": True,
+        "fps": source["fps"], "processed_frames": len(diagnostics),
+        "first_source_frame": int(diagnostics.source_frame.min()) if len(diagnostics) else None,
+        "last_source_frame": int(diagnostics.source_frame.max()) if len(diagnostics) else None,
+        "candidate_particles": len(particles), "detections": len(tracks),
+        "tracked_particles": int(particles.selected.astype(bool).sum()),
+        "selected_detections": int(annotated.selected.sum()),
+        "candidate_segments": len(segments), "selected_segments": selected_segments,
+        "candidate_properties": _property_summary(particles),
+        "selected_properties": _property_summary(particles.loc[particles.selected.astype(bool)]),
+        "particle_rejection_counts": _rejections(particles),
+        "segment_rejection_counts": _rejections(segments),
+        "coordinate_system": {"pixel_positions": "Origin top-left, +x right, +y down.",
+                              "calibrated_positions_and_grid": "Origin bottom-left, +x right, +y up."},
+        "appearance_selection": "Median appearance over each track; apparent size is radius of gyration in px. "
+                                "Brightness is mean raw grayscale intensity in a circular detection aperture.",
+        "configuration": config.to_dict(), "notes": notes,
+        **summarize_field(field, segments), **plots,
     }
-    if config.consistency.enabled:
-        tracks, report = filter_consistent_tracks(tracks, source_frames, config.consistency)
-        #report.to_csv(output_dir / "particle_consistency.csv", index=False)
-        details.update({
-            "accepted_particle_windows": int(report["accepted"].sum()),
-            "accepted_particles": int(tracks["particle"].nunique()),
-            "accepted_detections": len(tracks),
-            "complete_windows": len(source_frames) // config.consistency.window_frames,
-            "ignored_tail_frames": len(source_frames) % config.consistency.window_frames,
-        })
-        print(
-            f"Consistency: kept {details['accepted_particles']} of "
-            f"{details['candidate_particles']} IDs in "
-            f"{details['accepted_particle_windows']} qualifying windows.", flush=True,
-        )
-    return tracks, details
+    return summary, annotated
 
 
-def run_tracking(
-    config: AppConfig, output_dir: str | Path, trail_length: int = 20,
-    *, export_flow: bool = False,
-) -> dict:
-    """Export a PTV replay and optionally flow plots from the same detections."""
+def run_pipeline(config: AppConfig, output_dir: str | Path, *,
+                 replay: bool = False, trail_length: int = 20) -> dict:
     config.validate()
     if trail_length < 1:
         raise ValueError("trail_length must be >= 1")
     info = get_video_info(config.video)
-    output_dir = Path(output_dir)
-    output_dir.mkdir(parents=True, exist_ok=True)
-    tracks, consistency = _prepare_tracks(config, info.fps, output_dir)
-    save_tracking_video(
-        iter_frames(config.video), tracks, output_dir / "tracking.avi",
-        info.fps, config.tracking, config.calibration.mm_per_pixel,
-        step=config.video.step, trail_length=trail_length,
-    )
-    #tracks.to_csv(output_dir / "trajectories.csv", index=False)
-    calibrated = config.calibration.mm_per_pixel > 0
-    summary = {
-        "video": str(config.video.path),
-        "fps": info.fps,
-        "start_frame": config.video.start_frame,
-        "stop_frame": config.video.stop_frame,
-        "step": config.video.step,
-        "playback_fps": info.fps / config.video.step,
-        "tracked_particles": int(tracks["particle"].nunique()),
-        "detections": len(tracks),
-        "trajectory_position_unit": "mm" if calibrated else "px",
-        "trajectory_velocity_unit": "mm/s" if calibrated else "px/s",
-        "preprocessing": asdict(config.preprocessing),
-        "tracking": asdict(config.tracking),
-        "exclusion": asdict(config.exclusion),
-        "mm_per_pixel": config.calibration.mm_per_pixel,
-        "trail_length": trail_length,
-        "consistency": consistency,
-        "piv": asdict(config.piv),
+    output = _output_folder(output_dir, config.video.path)
+    path = Path(config.video.path).resolve()
+    stat = path.stat()
+    source = {
+        "absolute_path": str(path), "size_bytes": stat.st_size,
+        "modified_utc": datetime.fromtimestamp(stat.st_mtime, timezone.utc).isoformat(),
+        "fps": info.fps, "frame_count": info.frame_count,
+        "width": info.width, "height": info.height,
     }
-    if export_flow:
-        print("Creating flow plots from the existing particle tracks...", flush=True)
-        summary["flow_analysis"] = _export_flow(
-            config, output_dir, info, tracks, consistency, from_tracks=True,
+    print(f"Input: {path}\nOutput: {output.resolve()}", flush=True)
+
+    def preview(frame, features):
+        save_detection_preview(frame, features, config, output / "detection_preview.png",
+                               f"{path.name} | source frame {config.video.start_frame}")
+
+    frames = iter_frames(config.video)
+    try:
+        tracks, diagnostics = track_particles(frames, info.fps, config, preview=preview)
+    finally:
+        frames.close()
+    if len(diagnostics) < 2:
+        raise ValueError("Select at least two readable frames. Check video.start_frame/stop_frame/step.")
+    summary, annotated = _export(config, output, tracks, source, diagnostics)
+    summary["replay"] = None
+    if replay:
+        save_tracking_video(
+            iter_frames(config.video), annotated, output / "tracking.avi", info.fps,
+            config.detection, config.calibration.mm_per_pixel,
+            step=config.video.step, trail_length=trail_length,
         )
-    with (output_dir / "tracking_summary.json").open("w", encoding="utf-8") as handle:
-        json.dump(summary, handle, indent=2)
+        summary["replay"] = {"path": "tracking.avi", "playback_fps": info.fps / config.video.step,
+                             "trail_length": trail_length, "selection": "Selected movements only."}
+    _write_json(output / "summary.json", summary)
+    print(f"Selected {summary['tracked_particles']} / {summary['candidate_particles']} particles, "
+          f"{summary['selected_segments']} movement segments. Status: {summary['status']}", flush=True)
     return summary
 
 
-def export_tracking_flow(tracking_dir: str | Path, output_dir: str | Path) -> dict:
-    """Create flow exports from a saved tracking run without detecting again.
-
-    Use the original run's metadata for units, frame selection, exclusion and
-    FPS. The source video is read for geometry and per-frame exclusion masks.
-    """
+def export_tracking_flow(tracking_dir: str | Path, output_dir: str | Path, *,
+                         selection_config: AppConfig | None = None) -> dict:
+    """Reuse measurements, optionally changing selection and grid only."""
     tracking_dir = Path(tracking_dir)
-    with (tracking_dir / "tracking_summary.json").open(encoding="utf-8") as handle:
+    with (tracking_dir / "summary.json").open(encoding="utf-8") as handle:
         saved = json.load(handle)
-    consistency = saved.get("consistency", {})
-    config = AppConfig(
-        video=VideoConfig(
-            path=Path(saved["video"]), start_frame=saved["start_frame"],
-            stop_frame=saved["stop_frame"], step=saved["step"],
-            fps_override=saved["fps"],
-        ),
-        preprocessing=PreprocessingConfig(**saved["preprocessing"]),
-        tracking=TrackingConfig(**saved["tracking"]),
-        calibration=CalibrationConfig(mm_per_pixel=saved["mm_per_pixel"]),
-        exclusion=ExclusionConfig(**saved["exclusion"]),
-        piv=PIVConfig(**saved.get("piv", {})),
-        consistency=ConsistencyConfig(**{
-            key: value for key, value in consistency.items()
-            if key in ConsistencyConfig.__dataclass_fields__
-        }),
-    )
-    config.validate()
+    if saved.get("schema_version") != 2:
+        raise ValueError("Saved-track reuse requires a new PTV run (schema_version = 2).")
+    config = config_from_dict(saved["configuration"])
+    if selection_config is not None:
+        selection_config.validate()
+        config = replace(config, selection=selection_config.selection, grid=selection_config.grid)
     tracks = pd.read_csv(tracking_dir / "trajectories.csv")
     missing = set(TRACK_COLUMNS) - set(tracks.columns)
     if missing:
         raise ValueError(f"Saved trajectories are missing columns: {sorted(missing)}")
-    output_dir = Path(output_dir)
-    output_dir.mkdir(parents=True, exist_ok=True)
-    print("Creating flow plots from saved trajectories (no particle detection)...", flush=True)
-    summary = _export_flow(
-        config, output_dir, get_video_info(config.video), tracks, consistency,
-        from_tracks=True,
-    )
-    summary["trajectory_source"] = str(tracking_dir / "trajectories.csv")
-    with (output_dir / "summary.json").open("w", encoding="utf-8") as handle:
-        json.dump(summary, handle, indent=2)
+    tracks = tracks[TRACK_COLUMNS]
+    diagnostics = pd.read_csv(tracking_dir / "frame_diagnostics.csv").fillna({"warning": ""})
+    output = _output_folder(output_dir, config.video.path)
+    summary, _ = _export(config, output, tracks, saved["source"], diagnostics)
+    summary["trajectory_source"] = str((tracking_dir / "trajectories.csv").resolve())
+    summary["selection_reconfigured"] = selection_config is not None
+    summary["replay"] = None
+    _write_json(output / "summary.json", summary)
     return summary
 
 
-def run_pipeline(config: AppConfig, output_dir: str | Path) -> dict:
-    """Export time-averaged PIV or consistency-filtered particle velocities.
-
-    The time average is meaningful primarily for statistically steady flows.
-    For unsteady fields, analyze shorter time windows or individual pairs.
-    """
+def preview_detection(config: AppConfig, output_dir: str | Path, frame_index: int | None = None) -> dict:
     config.validate()
-    output_dir = Path(output_dir)
-    output_dir.mkdir(parents=True, exist_ok=True)
     info = get_video_info(config.video)
-    tracks = None
-    consistency = asdict(config.consistency)
-    if config.consistency.enabled:
-        tracks, consistency = _prepare_tracks(config, info.fps, output_dir)
-        #tracks.to_csv(output_dir / "trajectories.csv", index=False)
-    return _export_flow(
-        config, output_dir, info, tracks, consistency,
-        from_tracks=config.consistency.enabled,
-    )
-
-
-def _export_flow(
-    config: AppConfig, output_dir: Path, info: VideoInfo,
-    tracks: pd.DataFrame | None, consistency: dict, *, from_tracks: bool,
-) -> dict:
-    """Share grid measurements and exports across PIV, PTV and saved tracks."""
-    if from_tracks and (tracks is None or tracks.empty):
-        raise ValueError(
-            "No particle tracks available for flow plots. Inspect particle_consistency.csv "
-            "if enabled; adjust the tracking or consistency settings."
-        )
-
-    source = iter_frames(config.video)
-    first = next(source, None)
-    if first is None:
-        raise ValueError("Video contains no frames in the selected range")
-    prev_index, prev_raw = first
-    prev_frame = preprocess_frame(prev_raw, config.preprocessing)
-    #prev_mask = build_exclusion_mask(prev_raw, config.exclusion)
-    #if config.exclusion.rectangles or config.exclusion.overlay_colors:
-    #    # This preview represents the first selected frame; moving masks are
-    #    # recomputed separately for every frame throughout the analysis.
-    #    preview = prev_raw.copy()
-    #    preview[prev_mask] = (
-    #        0.4 * preview[prev_mask] + 0.6 * np.array([255, 0, 255])
-    #    ).astype(np.uint8)
-    #    cv2.imwrite(str(output_dir / "exclusion_preview.png"), preview)
-    #    cv2.imwrite(str(output_dir / "exclusion_mask.png"), prev_mask.astype(np.uint8) * 255)
-
-    sum_u = sum_v = counts = None
-    x = y = None
-    first_index = prev_index
-    last_index = prev_index
-    pair_count = 0
-
-    for index, raw in source:
-        current = preprocess_frame(raw, config.preprocessing)
-        current_mask = build_exclusion_mask(raw, config.exclusion)
-        dt = (index - prev_index) / info.fps
-        if from_tracks:
-            field = compute_track_pair(
-                tracks, prev_index, index, current.shape, info.fps, config.piv,
-                config.calibration.mm_per_pixel, 
-                #exclusion_mask=prev_mask | current_mask,
-            )
-        else:
-            field = compute_piv_pair(
-                prev_frame, current, dt, config.piv, config.calibration.mm_per_pixel,
-                #exclusion_mask=prev_mask | current_mask,
-            )
-        if sum_u is None:
-            sum_u = np.zeros_like(field.u, dtype=float)
-            sum_v = np.zeros_like(field.v, dtype=float)
-            counts = np.zeros_like(field.u, dtype=np.int32)
-            x, y = field.x, field.y
-
-        valid = np.isfinite(field.u) & np.isfinite(field.v)
-        sum_u += np.where(valid, field.u, 0.0)
-        sum_v += np.where(valid, field.v, 0.0)
-        counts += valid.astype(np.int32)
-        pair_count += 1
-        prev_index, prev_frame = index, current
-        prev_mask = current_mask
-        last_index = index
-
-    if pair_count == 0:
-        raise ValueError("Select at least two frames for velocity analysis")
-    if not np.any(counts):
-        if from_tracks:
-            raise ValueError(
-                "No accepted particle IDs were observed at both endpoints of an "
-                "analysis pair in an unmasked grid window. Reduce video.step or "
-                "adjust the consistency, tracking and exclusion settings."
-            )
-        raise ValueError(
-            "No valid velocity vectors. Tune particle contrast, window sizes, "
-            "or the PIV signal_to_noise_threshold, and check exclusion settings."
-        )
-
-    # A given cell only contributes its VALID temporal observations to the mean.
-    u = np.divide(sum_u, counts, out=np.full_like(sum_u, np.nan), where=counts > 0)
-    v = np.divide(sum_v, counts, out=np.full_like(sum_v, np.nan), where=counts > 0)
-    scale_known = config.calibration.mm_per_pixel > 0
-    mean_field = VelocityField(
-        x=x, y=y, u=u, v=v, valid=counts > 0,
-        position_unit="mm" if scale_known else "px",
-        velocity_unit="mm/s" if scale_known else "px/s",
-    )
-    metrics = calculate_flow_properties(mean_field)
-    save_plots(mean_field, metrics, output_dir)
-
-    #np.savez_compressed(
-    #    output_dir / "velocity_field.npz",
-    #    x=x, y=y, u=u, v=v, valid=mean_field.valid,
-    #    valid_observation_count=counts,
-    #    speed=metrics.speed,
-    #    vorticity=metrics.vorticity,
-    #    divergence=metrics.divergence,
-    #    strain_rate_magnitude=metrics.strain_rate_magnitude,
-    #)
-    #pd.DataFrame({
-    #    "x": x.ravel(), "y": y.ravel(),
-    #    "u": u.ravel(), "v": v.ravel(),
-    #    "speed": metrics.speed.ravel(),
-    #    "vorticity_1_per_s": metrics.vorticity.ravel(),
-    #    "divergence_1_per_s": metrics.divergence.ravel(),
-    #    "strain_rate_1_per_s": metrics.strain_rate_magnitude.ravel(),
-    #    "valid_observations": counts.ravel(),
-    #}).to_csv(output_dir / "velocity_field.csv", index=False)
-
-    summary = summarize_field(mean_field, metrics)
-    summary.update({
-        "video": str(config.video.path),
-        "fps": info.fps,
-        "first_source_frame": first_index,
-        "last_source_frame": last_index,
-        "processed_frame_pairs": pair_count,
-        "time_averaged": True,
-        "exclusion": asdict(config.exclusion),
-        "analysis_method": (
-            "consistent_ptv" if config.consistency.enabled else "ptv"
-        ) if from_tracks else "piv",
-        "consistency": consistency,
-        "tracking": asdict(config.tracking),
-        "preprocessing": asdict(config.preprocessing),
-        "mm_per_pixel": config.calibration.mm_per_pixel,
-    })
-
-    if tracks is not None or config.tracking.enabled:
-        if tracks is None:
-            tracks, _ = _prepare_tracks(config, info.fps, output_dir)
-        #tracks.to_csv(output_dir / "trajectories.csv", index=False)
-        summary["tracked_particles"] = int(tracks["particle"].nunique())
-        summary["trajectory_position_unit"] = mean_field.position_unit
-        summary["trajectory_velocity_unit"] = mean_field.velocity_unit
-
-    with (output_dir / "summary.json").open("w", encoding="utf-8") as handle:
-        json.dump(summary, handle, indent=2)
+    index = config.video.start_frame if frame_index is None else frame_index
+    if index < 0:
+        raise ValueError("--frame must be >= 0")
+    selected = replace(config.video, start_frame=index, stop_frame=index + 1, step=1)
+    frames = iter_frames(selected)
+    try:
+        record = next(frames, None)
+    finally:
+        frames.close()
+    if record is None:
+        raise ValueError(f"No readable source frame {index}")
+    _, frame = record
+    features, diagnostic = detect_particles(frame, config)
+    output = _output_folder(output_dir, config.video.path)
+    features.to_csv(output / "detections.csv", index=False)
+    save_detection_preview(frame, features, config, output / "detection_preview.png",
+                           f"{Path(config.video.path).name} | source frame {index}")
+    properties = {}
+    for name in ("size_px", "brightness", "mass", "signal"):
+        values = features[name].to_numpy(float)
+        properties[name] = {key: float(value) for key, value in
+                            zip(("min", "p10", "median", "p90", "max"),
+                                np.percentile(values, [0, 10, 50, 90, 100]))} if len(values) else None
+    summary = {"video": str(config.video.path), "source_frame": index,
+               "fps": info.fps, **diagnostic, "property_distributions": properties,
+               "configuration": config.to_dict()}
+    _write_json(output / "detection_summary.json", summary)
     return summary

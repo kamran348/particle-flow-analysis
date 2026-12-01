@@ -1,8 +1,9 @@
-"""Configuration parsing and validation (Python 3.11+ TOML)."""
+"""Validated configuration for particle detection, tracking and selection."""
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
+from math import isfinite
 from pathlib import Path
 import tomllib
 
@@ -11,124 +12,179 @@ import tomllib
 class VideoConfig:
     path: Path = Path("data/raw/particles.avi")
     start_frame: int = 0
-    stop_frame: int = 0             # 0 = no stop
+    stop_frame: int = 0
     step: int = 1
-    fps_override: float = 0.0       # 0 = use video metadata
+    fps_override: float = 0.0
 
 
 @dataclass(frozen=True)
 class PreprocessingConfig:
+    median_size: int = 3
     gaussian_sigma: float = 0.7
+    background_size: int = 0
     clahe_clip_limit: float = 0.0
 
 
 @dataclass(frozen=True)
-class ExclusionConfig:
-    # Pixel rectangles [x0, y0, x1, y1]; right/bottom bounds are exclusive.
-    rectangles: tuple[tuple[int, int, int, int], ...] = ()
-    overlay_colors: tuple[str, ...] = ()
-    # Expand detected colored overlays to include labels and compression fringes.
-    padding: int = 60
-
-
-@dataclass(frozen=True)
-class PIVConfig:
-    window_size: int = 32
-    search_area_size: int = 48
-    overlap: int = 24
-    signal_to_noise_threshold: float = 1.05
-
-
-@dataclass(frozen=True)
-class CalibrationConfig:
-    mm_per_pixel: float = 0.0       # 0 = uncalibrated; px/s
+class DetectionConfig:
+    diameter: int = 15
+    min_mass: float = 100.0
+    min_signal: float = 0.0
+    separation: float = 0.0
 
 
 @dataclass(frozen=True)
 class TrackingConfig:
-    enabled: bool = False
-    diameter: int = 7
-    min_mass: float = 50.0
     search_range: float = 7.0
-    memory: int = 1
+    memory: int = 3
 
 
 @dataclass(frozen=True)
-class ConsistencyConfig:
-    enabled: bool = False
-    window_frames: int = 100
-    min_fraction: float = 1.0
-    require_endpoints: bool = True
+class SelectionConfig:
+    min_track_length: int = 5
+    min_observed_fraction: float = 0.5
+    min_size_px: float = 0.0
+    max_size_px: float = 0.0
+    min_brightness: float = 0.0
+    max_brightness: float = 255.0
+    min_speed: float = 0.0
+    max_speed: float = 0.0
+    speed_mode: str = "segment"
+    direction: str = "all"
+    edge_fraction: float = 0.0
+
+
+@dataclass(frozen=True)
+class GridConfig:
+    cell_size_px: int = 128
+    min_samples: int = 2
+
+
+@dataclass(frozen=True)
+class CalibrationConfig:
+    mm_per_pixel: float = 0.0
+
+
+@dataclass(frozen=True)
+class ExclusionConfig:
+    rectangles: tuple[tuple[int, int, int, int], ...] = ()
+    overlay_colors: tuple[str, ...] = ()
+    padding: int = 60
 
 
 @dataclass(frozen=True)
 class AppConfig:
     video: VideoConfig = field(default_factory=VideoConfig)
     preprocessing: PreprocessingConfig = field(default_factory=PreprocessingConfig)
-    piv: PIVConfig = field(default_factory=PIVConfig)
-    calibration: CalibrationConfig = field(default_factory=CalibrationConfig)
+    detection: DetectionConfig = field(default_factory=DetectionConfig)
     tracking: TrackingConfig = field(default_factory=TrackingConfig)
+    selection: SelectionConfig = field(default_factory=SelectionConfig)
+    grid: GridConfig = field(default_factory=GridConfig)
+    calibration: CalibrationConfig = field(default_factory=CalibrationConfig)
     exclusion: ExclusionConfig = field(default_factory=ExclusionConfig)
-    consistency: ConsistencyConfig = field(default_factory=ConsistencyConfig)
 
     def validate(self) -> None:
-        v, p, a, t = self.video, self.piv, self.calibration, self.tracking
-        if v.start_frame < 0 or v.stop_frame < 0 or v.step < 1:
-            raise ValueError("Invalid video frame range or step")
+        def integer(name, value, minimum=0):
+            if type(value) is not int or value < minimum:
+                raise ValueError(f"{name} must be an integer >= {minimum}")
+
+        def number(name, value, minimum=0.0):
+            if isinstance(value, bool) or not isinstance(value, (int, float)):
+                raise ValueError(f"{name} must be a finite number >= {minimum}")
+            if not isfinite(value) or value < minimum:
+                raise ValueError(f"{name} must be a finite number >= {minimum}")
+
+        v, p, d, t, s, g = (self.video, self.preprocessing, self.detection,
+                            self.tracking, self.selection, self.grid)
+        integer("video.start_frame", v.start_frame)
+        integer("video.stop_frame", v.stop_frame)
+        integer("video.step", v.step, 1)
+        number("video.fps_override", v.fps_override)
         if v.stop_frame and v.stop_frame <= v.start_frame:
-            raise ValueError("stop_frame must exceed start_frame")
-        if v.fps_override < 0 or a.mm_per_pixel < 0:
-            raise ValueError("fps_override and mm_per_pixel must be >= 0")
-        if not (0 < p.window_size <= p.search_area_size):
-            raise ValueError("Require 0 < window_size <= search_area_size")
-        if not (0 <= p.overlap < p.search_area_size):
-            raise ValueError("Require 0 <= overlap < search_area_size")
-        if p.signal_to_noise_threshold <= 0:
-            raise ValueError("Signal-to-noise threshold must be positive")
-        if self.preprocessing.gaussian_sigma < 0 or self.preprocessing.clahe_clip_limit < 0:
-            raise ValueError("Preprocessing settings must be nonnegative")
-        if type(self.exclusion.padding) is not int or self.exclusion.padding < 0:
-            raise ValueError("exclusion.padding must be a nonnegative integer")
-        if any(color not in ("red", "green") for color in self.exclusion.overlay_colors):
-            raise ValueError("exclusion.overlay_colors supports 'red' and 'green'")
-        for rectangle in self.exclusion.rectangles:
-            if (len(rectangle) != 4 or any(type(value) is not int for value in rectangle)
-                    or not (0 <= rectangle[0] < rectangle[2])
-                    or not (0 <= rectangle[1] < rectangle[3])):
-                raise ValueError("Exclusion rectangles require integer [x0, y0, x1, y1] bounds")
-        if t.diameter < 3 or t.diameter % 2 != 1:
-            raise ValueError("tracking.diameter must be an odd integer >= 3")
-        if t.min_mass < 0 or t.search_range <= 0 or t.memory < 0:
-            raise ValueError("Invalid tracking settings")
-        c = self.consistency
-        if type(c.enabled) is not bool or type(c.require_endpoints) is not bool:
-            raise ValueError("consistency.enabled and require_endpoints must be booleans")
-        if type(c.window_frames) is not int or c.window_frames < 2:
-            raise ValueError("consistency.window_frames must be an integer >= 2")
-        if not 0 < c.min_fraction <= 1:
-            raise ValueError("consistency.min_fraction must be > 0 and <= 1")
+            raise ValueError("video.stop_frame must exceed start_frame (or be 0)")
+        number("calibration.mm_per_pixel", self.calibration.mm_per_pixel)
+        for name in ("median_size", "background_size"):
+            value = getattr(p, name)
+            integer(f"preprocessing.{name}", value)
+            if value and (value < 3 or value % 2 == 0):
+                raise ValueError(f"preprocessing.{name} must be 0 or an odd integer >= 3")
+        number("preprocessing.gaussian_sigma", p.gaussian_sigma)
+        number("preprocessing.clahe_clip_limit", p.clahe_clip_limit)
+        integer("detection.diameter", d.diameter, 3)
+        if d.diameter % 2 == 0:
+            raise ValueError("detection.diameter must be odd")
+        for name in ("min_mass", "min_signal", "separation"):
+            number(f"detection.{name}", getattr(d, name))
+        number("tracking.search_range", t.search_range)
+        if t.search_range == 0:
+            raise ValueError("tracking.search_range must be positive")
+        integer("tracking.memory", t.memory)
+        integer("selection.min_track_length", s.min_track_length, 2)
+        for name in ("min_observed_fraction", "min_size_px", "max_size_px",
+                     "min_brightness", "max_brightness", "min_speed", "max_speed",
+                     "edge_fraction"):
+            number(f"selection.{name}", getattr(s, name))
+        if not 0 < s.min_observed_fraction <= 1:
+            raise ValueError("selection.min_observed_fraction must be in (0, 1]")
+        for low, high in ((s.min_size_px, s.max_size_px), (s.min_speed, s.max_speed)):
+            if high and high < low:
+                raise ValueError("selection maximum must be >= minimum (or 0 to disable)")
+        if not s.min_brightness <= s.max_brightness <= 255:
+            raise ValueError("selection brightness bounds must satisfy 0 <= min <= max <= 255")
+        if s.speed_mode not in ("segment", "track_median"):
+            raise ValueError("selection.speed_mode must be 'segment' or 'track_median'")
+        if s.direction not in ("all", "inward"):
+            raise ValueError("selection.direction must be 'all' or 'inward'")
+        if not 0 <= s.edge_fraction < 0.5:
+            raise ValueError("selection.edge_fraction must be in [0, 0.5)")
+        integer("grid.cell_size_px", g.cell_size_px, 1)
+        integer("grid.min_samples", g.min_samples, 1)
+        integer("exclusion.padding", self.exclusion.padding)
+        if any(c not in ("red", "green") for c in self.exclusion.overlay_colors):
+            raise ValueError("exclusion.overlay_colors supports only 'red' and 'green'")
+        for rect in self.exclusion.rectangles:
+            if (len(rect) != 4 or any(type(x) is not int for x in rect)
+                    or not 0 <= rect[0] < rect[2] or not 0 <= rect[1] < rect[3]):
+                raise ValueError("exclusion.rectangles needs integer [left, top, right, bottom]")
+
+    def to_dict(self) -> dict:
+        result = asdict(self)
+        result["video"]["path"] = str(self.video.path)
+        result["exclusion"]["overlay_colors"] = list(self.exclusion.overlay_colors)
+        result["exclusion"]["rectangles"] = [list(rect) for rect in self.exclusion.rectangles]
+        return result
+
+
+def config_from_dict(raw: dict) -> AppConfig:
+    sections = {
+        "video": VideoConfig, "preprocessing": PreprocessingConfig,
+        "detection": DetectionConfig, "tracking": TrackingConfig,
+        "selection": SelectionConfig, "grid": GridConfig,
+        "calibration": CalibrationConfig, "exclusion": ExclusionConfig,
+    }
+    extras = set(raw) - sections.keys()
+    if extras:
+        raise ValueError(f"Unknown config sections: {sorted(extras)}. See configs/default.toml for the PTV configuration.")
+    values = {}
+    for name, cls in sections.items():
+        section = dict(raw.get(name, {}))
+        unknown = set(section) - cls.__dataclass_fields__.keys()
+        if unknown:
+            raise ValueError(f"Unknown {name} settings: {sorted(unknown)}")
+        if name == "video" and "path" in section:
+            section["path"] = Path(section["path"])
+        if name == "exclusion":
+            if "overlay_colors" in section:
+                section["overlay_colors"] = tuple(section["overlay_colors"])
+            if "rectangles" in section:
+                section["rectangles"] = tuple(tuple(rect) for rect in section["rectangles"])
+        values[name] = cls(**section)
+    config = AppConfig(**values)
+    config.validate()
+    return config
 
 
 def load_config(path: str | Path) -> AppConfig:
-    """Read TOML config. Paths in TOML are relative to the working directory."""
-    config_path = Path(path)
-    with config_path.open("rb") as handle:
-        raw = tomllib.load(handle)
-    known = {"video", "preprocessing", "piv", "calibration", "tracking", "exclusion", "consistency"}
-    extras = set(raw) - known
-    if extras:
-        raise ValueError(f"Unknown config sections: {sorted(extras)}")
-    video_raw = raw.get("video", {}).copy()
-    if "path" in video_raw:
-        video_raw["path"] = Path(video_raw["path"])
-    config = AppConfig(
-        video=VideoConfig(**video_raw),
-        preprocessing=PreprocessingConfig(**raw.get("preprocessing", {})),
-        piv=PIVConfig(**raw.get("piv", {})),
-        calibration=CalibrationConfig(**raw.get("calibration", {})),
-        tracking=TrackingConfig(**raw.get("tracking", {})),
-        exclusion=ExclusionConfig(**raw.get("exclusion", {})),
-        consistency=ConsistencyConfig(**raw.get("consistency", {})),
-    )
-    config.validate()
-    return config
+    """Paths in TOML remain relative to the project working directory."""
+    with Path(path).open("rb") as handle:
+        return config_from_dict(tomllib.load(handle))

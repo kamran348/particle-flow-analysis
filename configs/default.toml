@@ -1,47 +1,74 @@
 [video]
-path = "data/raw/TACSI_Motion.mp4"
-start_frame = 100
-# Stop is exclusive. 0 means process to the end.
-stop_frame = 200
-# Analyze every Nth frame (N=1 means every frame).
-step = 10
-# Set only if the video's reported frame rate is wrong or absent.
+# AVI, MP4 and WMV are decoded by OpenCV. Paths are relative to the project root.
+path = "data/raw/TACSI 3/TACSI_3_layer_1.avi"
+start_frame = 0
+# Exclusive stop; 0 = end. Start with a short interval while tuning.
+stop_frame = 0
+# Tracking every source frame helps retain fast and shimmering particles.
+step = 1
 fps_override = 0.0
 
 [preprocessing]
+# Median suppresses isolated noise. Use 0 to disable; otherwise odd >= 3.
+median_size = 3
 gaussian_sigma = 0.7
-clahe_clip_limit = 0.0  #0 disables CLAHE
+# Optional opening-based background subtraction: 0 disables it.
+# When enabled, use an odd size substantially larger than particle images.
+background_size = 0
+# Contrast enhancement for detection only. Brightness is measured on RAW frames.
+clahe_clip_limit = 0.0
 
-[exclusion]
-# Track both colored overlays in this grayscale video. Use [] to disable.
-overlay_colors = ["red", "green"]
-# Pixel margin around detected colored pixels; covers the gray tooltip too.
-padding = 60
-# Optional fixed rectangles: [left, top, right, bottom] in original image pixels.
-# Origin is top left; right/bottom bounds are exclusive.
-rectangles = []
-
-[piv]
-window_size = 32
-search_area_size = 48
-overlap = 24
-signal_to_noise_threshold = 1.05
-
-[calibration]
-# IMPORTANT: 0 means unknown; velocity is then in pixels/second.
-# Set a measured scale e.g. 0.025 for 0.025 mm/pixel.
-mm_per_pixel = 0.0
+[detection]
+# Odd aperture width; slightly larger than the largest particle image of interest.
+# This is NOT a measured particle size or a physical particle diameter.
+diameter = 15
+# Integrated brightness after enhancement and Trackpy background subtraction.
+# Lower to detect dim particles; inspect preview before processing a whole video.
+min_mass = 1000.0
+min_signal = 0.0
+# Minimum center separation in px. 0 uses Trackpy's default (diameter + 1).
+separation = 0.0
 
 [tracking]
-enabled = false
-diameter = 15            # must be odd, approximately particle image diameter
-min_mass = 1000.0        # brightness threshold; tune to video increase to ignore more particles
-search_range = 7.0       # maximum displacement per PROCESSED frame, px
-memory = 1               # missed processed frames allowed
+# Maximum displacement in px between processed frames, regardless of calibration.
+search_range = 7.0
+# Allow up to N missing processed frames due to shimmer. No positions are invented.
+memory = 3
 
-[consistency]
-# Shared selection for replay, trajectories and analysis. Detection uses step=1.
-enabled = false
-window_frames = 20     # nonoverlapping SOURCE-frame windows; incomplete tail ignored
-min_fraction = 0.8      # require all 100 frames; 0.9 allows up to 10 missing (for 100 frames)
-require_endpoints = true # same linked ID in first and last frame of each window
+[selection]
+# Reject short noise tracks; visibility is measured over each track's own lifespan.
+min_track_length = 5
+min_observed_fraction = 0.5
+# Track MEDIAN apparent size: radius of gyration in px (not particle diameter).
+# An upper size/speed bound of 0 disables that bound.
+min_size_px = 0.0
+max_size_px = 0.0
+# Track MEDIAN mean raw grayscale brightness inside the detection aperture, 0-255.
+min_brightness = 0.0
+max_brightness = 255.0
+# Speed bounds: px/s if uncalibrated, mm/s if mm_per_pixel > 0.
+min_speed = 0.0
+max_speed = 0.0
+# "segment": filter each measured movement; "track_median": select whole tracks.
+speed_mode = "segment"
+# "all" or "inward" (closer to geometric image center at the segment endpoint).
+direction = "all"
+# In inward mode: 0 = anywhere; 0.2 = movement must start in an outer 20% edge band.
+edge_fraction = 0.0
+
+[grid]
+# Nonoverlapping cells cover the whole frame; larger cells help sparse streamlines.
+cell_size_px = 128
+# Minimum selected movement segments supporting a cell.
+min_samples = 2
+
+[calibration]
+# 0 = unknown, use px/s. Set only from a measured image scale.
+mm_per_pixel = 0.0
+
+[exclusion]
+# Colored annotations on grayscale microscopy footage; [] disables color masking.
+overlay_colors = ["red", "green"]
+padding = 60
+# [left, top, right, bottom] in original image pixels; right/bottom exclusive.
+rectangles = []
