@@ -55,3 +55,24 @@ def test_empty_field_reports_null_statistics_and_missing_cells():
     assert summary["max_speed"] is None
     assert summary["valid_vector_fraction"] == 0
     assert np.isnan(field.u).all()
+    assert np.isnan(field.v).all()
+    assert not field.valid.any()
+    assert (field.sample_count == 0).all()
+    assert (field.mean_speed == 0).all()
+
+
+def test_empty_sparse_and_supported_cells_keep_distinct_speed_meanings():
+    segments = pd.DataFrame([
+        {"x_px": 10, "y_px": 10, "vx": 3, "vy": 4, "speed": 5, "dt_s": 1, "selected": True},
+        {"x_px": 10, "y_px": 10, "vx": 3, "vy": 4, "speed": 5, "dt_s": 1, "selected": True},
+        {"x_px": 42, "y_px": 10, "vx": 0, "vy": 6, "speed": 6, "dt_s": 1, "selected": True},
+    ])
+    field = grid_segments(segments, (64, 64), GridConfig(cell_size_px=32, min_samples=2))
+
+    np.testing.assert_array_equal(field.sample_count, [[2, 1], [0, 0]])
+    np.testing.assert_array_equal(field.valid, [[True, False], [False, False]])
+    np.testing.assert_allclose(field.mean_speed, [[5, np.nan], [0, 0]], equal_nan=True)
+    assert np.isnan(field.u[~field.valid]).all()
+    assert np.isnan(field.v[~field.valid]).all()
+    # Neither the empty-cell zeros nor the grid support threshold alter global means.
+    assert summarize_field(field, segments)["mean_speed"] == pytest.approx(16 / 3)

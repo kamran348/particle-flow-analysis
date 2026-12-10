@@ -1,74 +1,92 @@
+# Working configuration: tune on previews before processing a full recording.
+# Run commands from the project root. See README.md for details and examples.
+
 [video]
-# AVI, MP4 and WMV are decoded by OpenCV. Paths are relative to the project root.
-path = "data/raw/TACSI 3/TACSI_3_layer_1.avi"
+# Input AVI/MP4/WMV path, relative to the working directory (normally project root).
+path = "data/raw/TACSI 1/TACSI_1_layer_1.avi"
+# First source frame to process; zero-based integer >= 0.
 start_frame = 0
-# Exclusive stop; 0 = end. Start with a short interval while tuning.
+# Exclusive stop frame; 0 = end, otherwise greater than start_frame.
 stop_frame = 0
-# Tracking every source frame helps retain fast and shimmering particles.
+# Process every Nth source frame from start_frame; integer >= 1. 1 = every frame.
 step = 1
+# Source FPS: 0 = video metadata; positive = override. Do not divide FPS by step.
 fps_override = 0.0
 
 [preprocessing]
-# Median suppresses isolated noise. Use 0 to disable; otherwise odd >= 3.
+# Median filter width in px: 0 = off; otherwise odd integer >= 3. Removes noise.
 median_size = 3
+# Gaussian smoothing sigma in px: 0 = off. Larger values blur nearby spots.
 gaussian_sigma = 0.7
-# Optional opening-based background subtraction: 0 disables it.
-# When enabled, use an odd size substantially larger than particle images.
+# Background opening kernel width in px: 0 = off; otherwise odd integer >= 3.
+# Use a width substantially larger than particle images.
 background_size = 0
-# Contrast enhancement for detection only. Brightness is measured on RAW frames.
+# Local contrast enhancement: 0 = off. May amplify noise; raw brightness is separate.
 clahe_clip_limit = 0.0
 
 [detection]
-# Odd aperture width; slightly larger than the largest particle image of interest.
-# This is NOT a measured particle size or a physical particle diameter.
-diameter = 15
-# Integrated brightness after enhancement and Trackpy background subtraction.
-# Lower to detect dim particles; inspect preview before processing a whole video.
+# Detection aperture width in px: odd integer >= 3, smaller than image dimensions.
+# Choose slightly larger than the largest spot; also sets the raw brightness aperture.
+diameter = 25
+# Minimum integrated spot brightness after preprocessing/Trackpy background removal.
+# >= 0; lower values retain dim spots and more noise.
 min_mass = 1000.0
+# Minimum Trackpy peak signal (>= 0), separate from raw grayscale brightness.
 min_signal = 0.0
-# Minimum center separation in px. 0 uses Trackpy's default (diameter + 1).
+# Minimum center spacing in px: 0 = diameter + 1. Larger values suppress close spots.
 separation = 0.0
 
 [tracking]
-# Maximum displacement in px between processed frames, regardless of calibration.
-search_range = 7.0
-# Allow up to N missing processed frames due to shimmer. No positions are invented.
-memory = 3
+# Maximum linking displacement in original px between processed frames; must be > 0.
+# Too large can link different particles; unchanged by calibration.
+search_range = 15.0
+# Allowed consecutive missing processed frames; integer >= 0. 0 = no gaps.
+# Helps with shimmer; no positions are invented or search radius enlarged for gaps.
+memory = 5
 
 [selection]
-# Reject short noise tracks; visibility is measured over each track's own lifespan.
+# Minimum observed detections per track; integer >= 2. Missing frames do not count.
 min_track_length = 5
+# Observations / possible processed frames during a track's lifespan; > 0 and <= 1.
 min_observed_fraction = 0.5
-# Track MEDIAN apparent size: radius of gyration in px (not particle diameter).
-# An upper size/speed bound of 0 disables that bound.
+# Minimum track MEDIAN apparent radius of gyration in px (not physical diameter).
 min_size_px = 0.0
+# Maximum track median apparent size in px: 0 = no upper limit; else >= min_size_px.
 max_size_px = 0.0
-# Track MEDIAN mean raw grayscale brightness inside the detection aperture, 0-255.
+# Minimum track MEDIAN raw aperture-mean grayscale brightness, on the 0-255 scale.
 min_brightness = 0.0
+# Maximum raw brightness: >= min_brightness and <= 255. 0 is an actual limit.
 max_brightness = 255.0
-# Speed bounds: px/s if uncalibrated, mm/s if mm_per_pixel > 0.
+# Minimum speed (>= 0): px/s without calibration, mm/s when mm_per_pixel > 0.
 min_speed = 0.0
+# Maximum speed: 0 = no upper limit; otherwise >= min_speed, in the same units.
 max_speed = 0.0
-# "segment": filter each measured movement; "track_median": select whole tracks.
-speed_mode = "segment"
-# "all" or "inward" (closer to geometric image center at the segment endpoint).
+# "segment" tests each movement; "track_median" tests the track's median speed.
+# Track-median mode can retain individual speeds outside the speed bounds.
+speed_mode = "track_median"
+# "all" = any direction; "inward" = movement ends closer to geometric image center.
 direction = "all"
-# In inward mode: 0 = anywhere; 0.2 = movement must start in an outer 20% edge band.
+# Inward mode only: 0 = anywhere; 0.2 = start in an outer 20% edge band; range [0, 0.5).
 edge_fraction = 0.0
 
 [grid]
-# Nonoverlapping cells cover the whole frame; larger cells help sparse streamlines.
+# Target cell width/height in original pixels.
+# Smaller cells show finer spatial detail but may leave more unsupported cells.
 cell_size_px = 128
-# Minimum selected movement segments supporting a cell.
+
+# Minimum selected movement segments supporting each cell.
 min_samples = 2
 
 [calibration]
-# 0 = unknown, use px/s. Set only from a measured image scale.
+# Millimeters per original pixel: 0 = positions in px, speeds in px/s; > 0 = mm, mm/s.
+# Use a measured image scale; e.g. 100 micrometers over 500 px gives 0.0002 mm/px.
 mm_per_pixel = 0.0
 
 [exclusion]
-# Colored annotations on grayscale microscopy footage; [] disables color masking.
+# Mask bright/saturated red/green annotations on grayscale footage; [] = off.
 overlay_colors = ["red", "green"]
+# Extra mask distance in px around colored annotations only; integer >= 0.
 padding = 60
-# [left, top, right, bottom] in original image pixels; right/bottom exclusive.
+# Fixed boxes [left, top, right, bottom] in original px; origin top-left.
+# Right/bottom exclusive; boxes must fit inside the frame. [] = no fixed boxes.
 rectangles = []

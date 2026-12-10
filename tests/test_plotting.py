@@ -28,6 +28,30 @@ def test_empty_and_single_cell_fields_make_explanatory_plots(tmp_path):
         assert not save_plots(field, tmp_path)["streamlines_drawn"]
 
 
+def test_empty_speed_maps_render_zero_cells_without_inventing_vectors(tmp_path, monkeypatch):
+    captured = []
+    original = Axes.pcolormesh
+
+    def inspect_mesh(ax, *args, **kwargs):
+        if ax.get_title().startswith("Mean particle speed"):
+            captured.append(np.ma.asarray(args[2]).copy())
+        return original(ax, *args, **kwargs)
+
+    monkeypatch.setattr(Axes, "pcolormesh", inspect_mesh)
+    for n in (1, 3):
+        x, y = np.meshgrid(np.arange(n) + 0.5, np.arange(n - 1, -1, -1) + 0.5)
+        missing = np.full(x.shape, np.nan)
+        zeros = np.zeros_like(x)
+        field = VelocityField(x, y, missing, missing, zeros, zeros, zeros,
+                              np.zeros_like(x, bool), "px", "px/s")
+        assert not save_plots(field, tmp_path)["streamlines_drawn"]
+
+    assert len(captured) == 2
+    for values in captured:
+        assert not np.ma.getmaskarray(values).any()
+        assert (values == 0).all()
+
+
 def test_replay_does_not_connect_rejected_movements():
     raw = np.zeros((96, 128, 3), dtype=np.uint8)
     tracks = pd.DataFrame({

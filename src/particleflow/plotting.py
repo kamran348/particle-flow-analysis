@@ -51,16 +51,26 @@ def save_plots(field: VelocityField, output_dir: str | Path, title: str = "") ->
     fig.savefig(output_dir / "velocity_vectors.png", dpi=160)
     plt.close(fig)
 
-    fig, ax = _axes("Mean particle speed", field, title)
-    if good.any():
-        # Explicit edges also render one-row/one-column grids at their true size.
-        x_edges = np.linspace(0, float(field.x.max() + field.x.min()), x.shape[1] + 1)
-        y_edges = np.linspace(0, float(field.y.max() + field.y.min()), y.shape[0] + 1)
-        img = ax.pcolormesh(x_edges, y_edges, np.ma.masked_invalid(speed),
-                           shading="flat", cmap="viridis", vmin=0)
+    fig, ax = _axes("Mean particle speed (empty cells = 0)", field, title)
+    finite_speed = speed[np.isfinite(speed)]
+
+    if finite_speed.size:
+        maximum = float(finite_speed.max())
+        x_edges = np.linspace(
+            0, float(field.x.max() + field.x.min()), x.shape[1] + 1,
+        )
+        y_edges = np.linspace(
+            0, float(field.y.max() + field.y.min()), y.shape[0] + 1,
+        )
+        img = ax.pcolormesh(
+            x_edges, y_edges, np.ma.masked_invalid(speed),
+            shading="flat", cmap="viridis",
+            vmin=0, vmax=maximum if maximum > 0 else 1.0,
+        )
         fig.colorbar(img, ax=ax, label=f"Speed [{field.velocity_unit}]")
     else:
-        _empty(ax, "No grid cells have enough selected movement samples.")
+        _empty(ax, "All grid cells have too few movement measurements.")
+
     fig.savefig(output_dir / "speed_map.png", dpi=160)
     plt.close(fig)
 

@@ -98,6 +98,15 @@ def test_empty_selections_export_strict_json_and_explanatory_plots(
     json.loads((output / "summary.json").read_text(), parse_constant=invalid)
     assert (output / "speed_map.png").is_file()
     assert pd.read_csv(output / "velocity_segments.csv").selected.sum() == result["selected_segments"]
+    field = pd.read_csv(output / "velocity_field.csv")
+    empty = field.sample_count == 0
+    assert (field.loc[empty, "mean_particle_speed"] == 0).all()
+    assert not field.loc[empty, "valid"].any()
+    assert field.loc[empty, ["u", "v", "vector_speed"]].isna().all().all()
+    if reason == "insufficient_grid_samples":
+        assert field.loc[~empty, "mean_particle_speed"].isna().all()
+    with np.load(output / "velocity_field.npz") as saved_field:
+        assert (saved_field["mean_particle_speed"][saved_field["sample_count"] == 0] == 0).all()
 
 
 def test_source_mismatch_cannot_silently_overwrite_existing_run(tmp_path, write_video, tracking_config):

@@ -30,6 +30,8 @@ def grid_segments(segments: pd.DataFrame, image_shape: tuple[int, int],
 
     Uniform cells cover the entire image. Their actual size is <= cell_size_px.
     Mean speed is mean(|velocity|), not |mean(velocity)|: opposite flows do not cancel.
+    Empty cells store zero scalar speed and remain invalid for velocity estimates.
+    Nonempty cells below min_samples retain undefined speed.
     """
     height, width = image_shape
     ny, nx = int(np.ceil(height / config.cell_size_px)), int(np.ceil(width / config.cell_size_px))
@@ -56,5 +58,7 @@ def grid_segments(segments: pd.DataFrame, image_shape: tuple[int, int],
     valid = (counts >= config.min_samples) & (duration > 0)
     u, v, speed = [np.divide(total, duration, out=np.full_like(total, np.nan), where=valid)
                    for total in sums]
+    # Counts and validity distinguish empty-cell zeros from measured zero speed.
+    speed[counts == 0] = 0.0
     return VelocityField(x, y, u, v, speed, counts, duration, valid,
                          "mm" if mm_per_pixel else "px", "mm/s" if mm_per_pixel else "px/s")
