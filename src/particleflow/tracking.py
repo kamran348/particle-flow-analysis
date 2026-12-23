@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
 import warnings
+from collections.abc import Callable, Iterable
 
 import cv2
 import numpy as np
@@ -13,7 +13,6 @@ import trackpy as tp
 from .config import AppConfig
 from .exclusion_mask import build_exclusion_mask
 from .preprocessing import grayscale_frame, preprocess_frame
-
 
 TRACK_COLUMNS = ["particle", "source_frame", "time_s", "x_px", "y_px", "x", "y",
                  "size_px", "mass", "signal", "brightness", "peak_brightness"]
@@ -84,7 +83,7 @@ def track_particles(
             chunks.append(features)
         if index % 25 == 0:
             print(f"Frame {source_frame}: {len(features)} detections", flush=True)
-    report = pd.DataFrame(diagnostics, columns=["source_frame", "candidates", "detections", "warning"])
+    report = pd.DataFrame(diagnostics, columns=["source_frame", "candidates", "detections", "warning"]) #noqa
     if not chunks:
         return pd.DataFrame(columns=TRACK_COLUMNS), report
     print("Linking detections into particle tracks...", flush=True)
@@ -95,7 +94,7 @@ def track_particles(
                             pos_columns=["x", "y"])
     except tp.SubnetOversizeException as exc:
         raise ValueError("Too many ambiguous links. Reduce tracking.search_range, raise "
-                         "detection.min_mass/min_signal, or increase detection.separation.") from exc
+                         "detection.min_mass/min_signal, or increase detection.separation.") from exc   #noqa
     linked = linked.sort_values(["particle", "source_frame"]).copy()
     scale = config.calibration.mm_per_pixel or 1.0
     linked["time_s"] = linked.source_frame / fps

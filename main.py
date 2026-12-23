@@ -1,11 +1,11 @@
 """Run particle analysis from the project root."""
-
+#flake8: noqa
 from __future__ import annotations
 
 import argparse
+import json
 from dataclasses import replace
 from glob import glob
-import json
 from pathlib import Path
 
 from particleflow.config import load_config
@@ -29,7 +29,7 @@ def _video_paths(arguments: list[str] | None, default: Path) -> list[Path]:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Measure particles by size, brightness and speed (PTV).")
+    parser = argparse.ArgumentParser(description="Measure particles by size, brightness and speed (PTV).")  #noqa
     commands = parser.add_subparsers(dest="command", required=True)
     for name in ("analyze", "track"):
         command = commands.add_parser(name, help=(

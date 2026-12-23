@@ -4,7 +4,11 @@ import pandas as pd
 import pytest
 
 from particleflow.config import (
-    AppConfig, DetectionConfig, GridConfig, SelectionConfig, TrackingConfig,
+    AppConfig,
+    DetectionConfig,
+    GridConfig,
+    SelectionConfig,
+    TrackingConfig,
 )
 from particleflow.tracking import TRACK_COLUMNS
 
@@ -29,7 +33,7 @@ def noisy_frames():
         # Fast large/bright particle drops out for two frames, then reappears.
         if frame not in (4, 5):
             amplitude = 210 if frame % 2 == 0 else 150
-            image += amplitude * np.exp(-((xx - (25 + frame)) ** 2 + (yy - 32) ** 2) / (2 * 2.4 ** 2))
+            image += amplitude * np.exp(-((xx - (25 + frame)) ** 2 + (yy - 32) ** 2) / (2 * 2.4 ** 2))  # noqa
         # Small, dim and stationary comparison particle.
         image += 100 * np.exp(-((xx - 90) ** 2 + (yy - 70) ** 2) / (2 * 1.3 ** 2))
         if frame == 7:

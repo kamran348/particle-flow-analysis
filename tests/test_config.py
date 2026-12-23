@@ -4,8 +4,16 @@ from pathlib import Path
 import pytest
 
 from particleflow.config import (
-    AppConfig, DetectionConfig, ExclusionConfig, GridConfig, PreprocessingConfig,
-    SelectionConfig, TrackingConfig, VideoConfig, config_from_dict, load_config,
+    AppConfig,
+    DetectionConfig,
+    ExclusionConfig,
+    GridConfig,
+    PreprocessingConfig,
+    SelectionConfig,
+    TrackingConfig,
+    VideoConfig,
+    config_from_dict,
+    load_config,
 )
 
 

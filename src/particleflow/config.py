@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
+import tomllib
 from dataclasses import asdict, dataclass, field
 from math import isfinite
 from pathlib import Path
-import tomllib
 
 
 @dataclass(frozen=True)
@@ -164,7 +164,8 @@ def config_from_dict(raw: dict) -> AppConfig:
     }
     extras = set(raw) - sections.keys()
     if extras:
-        raise ValueError(f"Unknown config sections: {sorted(extras)}. See configs/default.toml for the PTV configuration.")
+        raise ValueError(f"Unknown config sections: {sorted(extras)}."
+                         "See configs/default.toml for the PTV configuration.")
     values = {}
     for name, cls in sections.items():
         section = dict(raw.get(name, {}))

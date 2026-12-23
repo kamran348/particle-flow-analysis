@@ -37,7 +37,7 @@ def test_time_weighting_handles_gaps_and_excludes_rejected_segments():
 
 def test_grid_covers_image_borders_and_scales_positions():
     segments = pd.DataFrame([
-        {"x_px": 99, "y_px": 69, "vx": 2, "vy": 1, "speed": np.sqrt(5), "dt_s": 1, "selected": True},
+        {"x_px": 99, "y_px": 69, "vx": 2, "vy": 1, "speed": np.sqrt(5), "dt_s": 1, "selected": True}
     ])
     field = grid_segments(segments, (70, 100), GridConfig(cell_size_px=32, min_samples=1), 0.1)
     assert field.u.shape == (3, 4)

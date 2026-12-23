@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
-from collections.abc import Iterator
 
 import cv2
 import numpy as np
@@ -52,9 +52,8 @@ def iter_frames(config: VideoConfig) -> Iterator[tuple[int, np.ndarray]]:
     if not cap.isOpened():
         raise OSError(f"Cannot open video: {config.path}")
     try:
-        if config.start_frame:
-            if not cap.set(cv2.CAP_PROP_POS_FRAMES, config.start_frame):
-                raise OSError(f"Cannot seek to source frame {config.start_frame}")
+        if config.start_frame and not cap.set(cv2.CAP_PROP_POS_FRAMES, config.start_frame):
+            raise OSError(f"Cannot seek to source frame {config.start_frame}")
         index = config.start_frame
         while config.stop_frame == 0 or index < config.stop_frame:
             success, frame = cap.read()

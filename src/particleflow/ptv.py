@@ -44,7 +44,7 @@ def grid_segments(segments: pd.DataFrame, image_shape: tuple[int, int],
     sums = [np.zeros((ny, nx), dtype=float) for _ in range(3)]
     accepted = segments.loc[segments.selected.astype(bool)]
     if not accepted.empty:
-        good = np.isfinite(accepted[["x_px", "y_px", "vx", "vy", "speed", "dt_s"]].to_numpy(float)).all(axis=1)
+        good = np.isfinite(accepted[["x_px", "y_px", "vx", "vy", "speed", "dt_s"]].to_numpy(float)).all(axis=1) #noqa
         accepted = accepted.loc[good & (accepted.dt_s > 0)]
         accepted = accepted.loc[(accepted.x_px >= 0) & (accepted.x_px < width)
                                 & (accepted.y_px >= 0) & (accepted.y_px < height)]
@@ -53,7 +53,7 @@ def grid_segments(segments: pd.DataFrame, image_shape: tuple[int, int],
         weights = accepted.dt_s.to_numpy(float)
         np.add.at(counts, (iy, ix), 1)
         np.add.at(duration, (iy, ix), weights)
-        for result, name in zip(sums, ("vx", "vy", "speed")):
+        for result, name in zip(sums, ("vx", "vy", "speed"), strict=False):
             np.add.at(result, (iy, ix), accepted[name].to_numpy(float) * weights)
     valid = (counts >= config.min_samples) & (duration > 0)
     u, v, speed = [np.divide(total, duration, out=np.full_like(total, np.nan), where=valid)

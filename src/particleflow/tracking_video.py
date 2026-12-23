@@ -48,7 +48,7 @@ def iter_tracking_overlays(
         for particle, history in histories.items():
             hsv = np.array([[[int(particle * 68.754) % 180, 210, 255]]], dtype=np.uint8)
             color = tuple(int(value) for value in cv2.cvtColor(hsv, cv2.COLOR_HSV2BGR)[0, 0])
-            for previous, current in zip(history, list(history)[1:]):
+            for previous, current in zip(history, list(history)[1:], strict=False):
                 if (current[0] == previous[0] + 1
                         and (current[3] is None or current[3] == previous[1])):
                     cv2.line(image, previous[2], current[2], color, 1, cv2.LINE_AA)

@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-from dataclasses import replace
-from collections import Counter
-from datetime import datetime, timezone
-from pathlib import Path
 import json
+from collections import Counter
+from dataclasses import replace
+from datetime import UTC, datetime
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -33,7 +33,8 @@ def _property_summary(particles: pd.DataFrame) -> dict:
         values = particles[name].dropna().to_numpy(float)
         values = values[np.isfinite(values)]
         result[name] = dict(zip(("min", "p10", "median", "p90", "max"),
-                                map(float, np.percentile(values, [0, 10, 50, 90, 100])))) if len(values) else None
+                                map(float, np.percentile(values, [0, 10, 50, 90, 100])),
+                                strict=False)) if len(values) else None
     return result
 
 
@@ -50,7 +51,8 @@ def _output_folder(output_dir: str | Path, video: Path) -> Path:
             previous = json.load(handle)
         previous_video = previous.get("source", {}).get("absolute_path", previous.get("video"))
         if previous_video and Path(previous_video).resolve() != video.resolve():
-            raise ValueError(f"{output} contains results for a different video. Choose another --output folder.")
+            raise ValueError(f"{output} contains results for a different video."
+                             "Choose another --output folder.")
     output.mkdir(parents=True, exist_ok=True)
     return output
 
@@ -93,13 +95,15 @@ def _export(config: AppConfig, output: Path, tracks: pd.DataFrame,
     if not diagnostics.empty and (diagnostics.detections == 0).any():
         notes.append("Some processed frames have no detections; inspect frame_diagnostics.csv.")
     if status != "ok":
-        notes.append("Inspect particles.csv, velocity_segments.csv and the original detection preview; "
+        notes.append("Inspect particles.csv, velocity_segments.csv and "
+                    "the original detection preview;"
                      "adjust detection, selection or grid settings.")
     if not plots["streamlines_drawn"]:
-        notes.append("The measured grid cannot support streamlines; missing cells are not interpolated.")
+        notes.append("The measured grid cannot support streamlines; "
+        "missing cells are not interpolated.")
     summary = {
         "schema_version": 2, "software_version": __version__,
-        "created_utc": datetime.now(timezone.utc).isoformat(),
+        "created_utc": datetime.now(UTC).isoformat(),
         "status": status, "video": str(config.video.path), "source": source,
         "analysis_method": "ptv", "time_averaged": True,
         "fps": source["fps"], "processed_frames": len(diagnostics),
@@ -114,9 +118,9 @@ def _export(config: AppConfig, output: Path, tracks: pd.DataFrame,
         "particle_rejection_counts": _rejections(particles),
         "segment_rejection_counts": _rejections(segments),
         "coordinate_system": {"pixel_positions": "Origin top-left, +x right, +y down.",
-                              "calibrated_positions_and_grid": "Origin bottom-left, +x right, +y up."},
-        "appearance_selection": "Median appearance over each track; apparent size is radius of gyration in px. "
-                                "Brightness is mean raw grayscale intensity in a circular detection aperture.",
+                              "calibrated_positions_and_grid": "Origin bottom-left, +x right, +y up."},     #noqa
+        "appearance_selection": "Median appearance over each track; apparent size is radius of gyration in px. "    #noqa
+                                "Brightness is mean raw grayscale intensity in a circular detection aperture.",     #noqa
         "configuration": config.to_dict(), "notes": notes,
         **summarize_field(field, segments), **plots,
     }
@@ -134,7 +138,7 @@ def run_pipeline(config: AppConfig, output_dir: str | Path, *,
     stat = path.stat()
     source = {
         "absolute_path": str(path), "size_bytes": stat.st_size,
-        "modified_utc": datetime.fromtimestamp(stat.st_mtime, timezone.utc).isoformat(),
+        "modified_utc": datetime.fromtimestamp(stat.st_mtime, UTC).isoformat(),
         "fps": info.fps, "frame_count": info.frame_count,
         "width": info.width, "height": info.height,
     }
@@ -150,7 +154,7 @@ def run_pipeline(config: AppConfig, output_dir: str | Path, *,
     finally:
         frames.close()
     if len(diagnostics) < 2:
-        raise ValueError("Select at least two readable frames. Check video.start_frame/stop_frame/step.")
+        raise ValueError("Select at least two readable frames. Check video.start_frame/stop_frame/step.")   #noqa
     summary, annotated = _export(config, output, tracks, source, diagnostics)
     summary["replay"] = None
     if replay:
@@ -163,7 +167,7 @@ def run_pipeline(config: AppConfig, output_dir: str | Path, *,
                              "trail_length": trail_length, "selection": "Selected movements only."}
     _write_json(output / "summary.json", summary)
     print(f"Selected {summary['tracked_particles']} / {summary['candidate_particles']} particles, "
-          f"{summary['selected_segments']} movement segments. Status: {summary['status']}", flush=True)
+          f"{summary['selected_segments']} movement segments. Status: {summary['status']}", flush=True)     #noqa
     return summary
 
 
@@ -194,7 +198,7 @@ def export_tracking_flow(tracking_dir: str | Path, output_dir: str | Path, *,
     return summary
 
 
-def preview_detection(config: AppConfig, output_dir: str | Path, frame_index: int | None = None) -> dict:
+def preview_detection(config: AppConfig, output_dir: str | Path, frame_index: int | None = None) -> dict:   #noqa
     config.validate()
     info = get_video_info(config.video)
     index = config.video.start_frame if frame_index is None else frame_index
@@ -219,7 +223,7 @@ def preview_detection(config: AppConfig, output_dir: str | Path, frame_index: in
         values = features[name].to_numpy(float)
         properties[name] = {key: float(value) for key, value in
                             zip(("min", "p10", "median", "p90", "max"),
-                                np.percentile(values, [0, 10, 50, 90, 100]))} if len(values) else None
+                                np.percentile(values, [0, 10, 50, 90, 100]),strict=False)} if len(values) else None  #noqa
     summary = {"video": str(config.video.path), "source_frame": index,
                "fps": info.fps, **diagnostic, "property_distributions": properties,
                "configuration": config.to_dict()}

@@ -1,8 +1,8 @@
-from dataclasses import replace
 import json
-from pathlib import Path
 import subprocess
 import sys
+from dataclasses import replace
+from pathlib import Path
 
 import cv2
 import numpy as np
@@ -37,7 +37,7 @@ def test_analysis_exports_same_selection_for_replay_grid_and_summary(
     assert int(trajectories.selected.sum()) == summary["selected_detections"]
     assert int(segments.selected.sum()) == summary["selected_segments"]
     assert int(particles.selected.sum()) == summary["tracked_particles"]
-    assert set(segments.loc[segments.selected, "particle"]) == set(particles.loc[particles.selected, "particle"])
+    assert set(segments.loc[segments.selected, "particle"]) == set(particles.loc[particles.selected, "particle"])   #noqa
     expected = np.average(segments.loc[segments.selected, "speed"],
                           weights=segments.loc[segments.selected, "dt_s"])
     assert summary["mean_speed"] == pytest.approx(expected)
@@ -71,7 +71,7 @@ def test_analysis_exports_same_selection_for_replay_grid_and_summary(
     assert filtered["configuration"]["calibration"]["mm_per_pixel"] == 0.1
 
 
-@pytest.mark.parametrize("reason", ["no_detections", "no_selected_movement", "insufficient_grid_samples"])
+@pytest.mark.parametrize("reason", ["no_detections", "no_selected_movement", "insufficient_grid_samples"])  #noqa
 def test_empty_selections_export_strict_json_and_explanatory_plots(
         tmp_path, write_video, tracking_config, reason):
     config = tracking_config
@@ -97,7 +97,7 @@ def test_empty_selections_export_strict_json_and_explanatory_plots(
         raise AssertionError(value)
     json.loads((output / "summary.json").read_text(), parse_constant=invalid)
     assert (output / "speed_map.png").is_file()
-    assert pd.read_csv(output / "velocity_segments.csv").selected.sum() == result["selected_segments"]
+    assert pd.read_csv(output / "velocity_segments.csv").selected.sum() == result["selected_segments"]  #noqa
     field = pd.read_csv(output / "velocity_field.csv")
     empty = field.sample_count == 0
     assert (field.loc[empty, "mean_particle_speed"] == 0).all()
@@ -109,7 +109,7 @@ def test_empty_selections_export_strict_json_and_explanatory_plots(
         assert (saved_field["mean_particle_speed"][saved_field["sample_count"] == 0] == 0).all()
 
 
-def test_source_mismatch_cannot_silently_overwrite_existing_run(tmp_path, write_video, tracking_config):
+def test_source_mismatch_cannot_silently_overwrite_existing_run(tmp_path, write_video, tracking_config):    #noqa
     first = write_video("first.avi")
     second = write_video("second.avi")
     output = tmp_path / "results"
@@ -120,7 +120,7 @@ def test_source_mismatch_cannot_silently_overwrite_existing_run(tmp_path, write_
     assert (output / "summary.json").read_bytes() == previous
 
 
-def test_preview_exports_measurements_and_single_frame_diagnostics(tmp_path, write_video, tracking_config):
+def test_preview_exports_measurements_and_single_frame_diagnostics(tmp_path, write_video, tracking_config): #noqa
     video = write_video()
     config = replace(tracking_config, video=VideoConfig(path=video))
     output = tmp_path / "preview"

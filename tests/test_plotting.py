@@ -67,7 +67,7 @@ def test_replay_does_not_connect_rejected_movements():
     assert not raw.any()
 
 
-def test_single_supported_cell_fills_its_physical_extent_and_zero_vectors_are_safe(tmp_path, monkeypatch):
+def test_single_supported_cell_fills_its_physical_extent_and_zero_vectors_are_safe(tmp_path, monkeypatch):  #noqa
     captured = []
     original = Axes.pcolormesh
 

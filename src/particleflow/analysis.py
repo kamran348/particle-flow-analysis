@@ -1,5 +1,5 @@
 """Summary statistics with explicit particle-speed and vector-speed meanings."""
-
+#flake8: noqa
 from __future__ import annotations
 
 import numpy as np

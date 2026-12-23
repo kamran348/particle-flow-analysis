@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import matplotlib
+
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
@@ -99,6 +100,7 @@ def save_detection_preview(frame: np.ndarray, features: pd.DataFrame,
     for ax, image, name in zip(
         axes, (grayscale_frame(frame), preprocess_frame(frame, config.preprocessing)),
         ("Raw image and detections", "Enhanced image and detections"),
+        strict=False,
     ):
         ax.imshow(image, cmap="gray", vmin=0, vmax=255)
         if not features.empty:

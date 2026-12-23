@@ -4,8 +4,8 @@ import numpy as np
 import pytest
 
 from particleflow.config import PreprocessingConfig
-from particleflow.tracking import detect_particles, track_particles
 from particleflow.selection import select_particles
+from particleflow.tracking import detect_particles, track_particles
 
 
 def test_noise_and_shimmer_preserve_identity_and_actual_gap_timing(noisy_frames, tracking_config):
@@ -26,7 +26,7 @@ def test_noise_and_shimmer_preserve_identity_and_actual_gap_timing(noisy_frames,
 
 def test_raw_brightness_is_not_measured_after_contrast_enhancement(tracking_config):
     yy, xx = np.mgrid[:96, :96]
-    image = np.clip(25 + 160 * np.exp(-((xx - 40) ** 2 + (yy - 45) ** 2) / 8), 0, 255).astype(np.uint8)
+    image = np.clip(25 + 160 * np.exp(-((xx - 40) ** 2 + (yy - 45) ** 2) / 8), 0, 255).astype(np.uint8) #noqa
     base = replace(tracking_config, preprocessing=PreprocessingConfig(
         median_size=0, gaussian_sigma=0))
     enhanced = replace(base, preprocessing=replace(base.preprocessing, clahe_clip_limit=2))
@@ -51,7 +51,7 @@ def test_memory_limit_breaks_identity_when_particle_is_gone_too_long(noisy_frame
     short_memory = replace(tracking_config, tracking=replace(tracking_config.tracking, memory=0))
     tracks, _ = track_particles(noisy_frames, 10, short_memory)
     fast = tracks.loc[tracks.x_px < 60]
-    assert fast.loc[fast.source_frame == 3, "particle"].iloc[0] != fast.loc[fast.source_frame == 6, "particle"].iloc[0]
+    assert fast.loc[fast.source_frame == 3, "particle"].iloc[0] != fast.loc[fast.source_frame == 6, "particle"].iloc[0] #noqa
 
 
 def test_apparent_size_and_brightness_distinguish_populations(noisy_frames, tracking_config):

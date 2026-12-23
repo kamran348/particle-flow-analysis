@@ -7,7 +7,6 @@ import pandas as pd
 
 from .config import AppConfig
 
-
 SEGMENT_COLUMNS = ["particle", "start_frame", "end_frame", "dt_s", "start_x_px",
                    "start_y_px", "end_x_px", "end_y_px", "x_px", "y_px",
                    "vx", "vy", "speed", "selected", "rejection_reason"]
@@ -18,13 +17,16 @@ PARTICLE_COLUMNS = ["particle", "detections", "first_frame", "last_frame",
 
 
 def select_particles(tracks: pd.DataFrame, config: AppConfig,
-                     image_shape: tuple[int, int]) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+                     image_shape: tuple[int, int]) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:  #noqa
     """Never delete observations before calculating displacement and actual elapsed time."""
     annotated = tracks.copy()
     annotated["selected"] = False
     annotated["connect_from_frame"] = -1
     if tracks.empty:
-        return annotated, pd.DataFrame(columns=PARTICLE_COLUMNS), pd.DataFrame(columns=SEGMENT_COLUMNS)
+        return (annotated,
+                pd.DataFrame(columns=PARTICLE_COLUMNS),
+                pd.DataFrame(columns=SEGMENT_COLUMNS))
+
     s = config.selection
     height, width = image_shape
     particles, segments = [], []
@@ -98,7 +100,7 @@ def select_particles(tracks: pd.DataFrame, config: AppConfig,
                           "observed_fraction": fraction, "median_size_px": size,
                           "median_brightness": brightness, "median_mass": float(rows.mass.median()),
                           "median_speed": median_speed,
-                          "mean_speed": float(np.average(speed, weights=dt)) if len(speed) else None,
+                          "mean_speed": float(np.average(speed, weights=dt)) if len(speed) else None,   #noqa
                           "max_speed": float(speed.max()) if len(speed) else None,
                           "selected_segments": accepted, "selected": accepted > 0,
                           "rejection_reason": ";".join(reasons) if reasons else (
@@ -106,4 +108,7 @@ def select_particles(tracks: pd.DataFrame, config: AppConfig,
     annotated.loc[list(selected_indices), "selected"] = True
     for index, start in connections.items():
         annotated.at[index, "connect_from_frame"] = start
-    return annotated, pd.DataFrame(particles, columns=PARTICLE_COLUMNS), pd.DataFrame(segments, columns=SEGMENT_COLUMNS)
+
+    return (annotated,
+            pd.DataFrame(particles, columns=PARTICLE_COLUMNS),
+            pd.DataFrame(segments, columns=SEGMENT_COLUMNS))

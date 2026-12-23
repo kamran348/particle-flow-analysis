@@ -15,13 +15,40 @@ dependencies = [
     "matplotlib>=3.7",
     "pandas>=2.0",
     "trackpy>=0.6,<0.8",
+    "pyqt6",
+    "dataclasses",
+    "flake8",
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=7.4"]
+dev = [
+    "pytest>=7.4",
+    "ruff",
+]
 
 [tool.setuptools.packages.find]
 where = ["src"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[tool.ruff]
+target-version = "py311"
+line-length = 100
+
+[tool.ruff.lint]
+select = [
+    "E",    # PEP 8 errors
+    "W",    # PEP 8 warnings
+    "F",    # Pyflakes
+    "I",    # Import sorting
+    "N",    # Naming conventions
+    "UP",   # Modern Python syntax
+    "B",    # Common programming mistakes
+    "SIM",  # Code simplification
+]
+
+[tool.ruff.format]
+quote-style = "double"
+indent-style = "space"
+line-ending = "auto"

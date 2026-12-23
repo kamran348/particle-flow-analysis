@@ -4,15 +4,16 @@ from __future__ import annotations
 
 import argparse
 import json
-from pathlib import Path
 import re
+from pathlib import Path
 
 import matplotlib
+
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
+import numpy as np
 from matplotlib.cm import ScalarMappable
 from matplotlib.colors import Normalize
-import numpy as np
 
 
 def load_layers(results_dir: Path) -> list[dict]:
@@ -87,7 +88,7 @@ def make_comparison(layers: list[dict], title: str):
     fig.suptitle(f"{title}\nTime-averaged particle speeds", fontsize=15)
 
     # Matplotlib places the first subplot at the top.
-    for ax, item in zip(axes, reversed(layers)):
+    for ax, item in zip(axes, reversed(layers), strict=False):
         speed = item["speed"]
         ny, nx = speed.shape
         x_edges = np.linspace(0, item["width"], nx + 1)
@@ -146,7 +147,7 @@ def make_comparison_bar_graph(layers: list[dict], title: str):
         height=0.65, color="steelblue", zorder=3,
     )
 
-    for layer, mean in zip(layer_numbers, means):
+    for layer, mean in zip(layer_numbers, means, strict=False):
         if np.isfinite(mean):
             ax.annotate(
                 f"{mean:.2f}",
@@ -193,7 +194,7 @@ def main() -> None:
         try:
             output.parent.mkdir(parents=True, exist_ok=True)
             fig.savefig(output, dpi=200)
-            fig2.savefig(args.output or args.results_dir / "layer_speed_comparison_bar.png", dpi=200)
+            fig2.savefig(args.output or args.results_dir / "layer_speed_comparison_bar.png", dpi=200)   #noqa
         finally:
             plt.close(fig)
             plt.close(fig2)

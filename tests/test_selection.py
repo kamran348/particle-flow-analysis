@@ -1,6 +1,7 @@
 from dataclasses import replace
 
 import numpy as np
+
 from particleflow.config import CalibrationConfig, VideoConfig
 from particleflow.selection import select_particles
 
@@ -23,7 +24,7 @@ def test_track_median_appearance_tolerates_one_dim_shimmer(make_tracks, tracking
     assert set(annotated.loc[annotated.selected, "particle"]) == {0}
 
 
-def test_speed_filter_is_applied_before_averaging_and_does_not_bridge_rejections(make_tracks, tracking_config):
+def test_speed_filter_is_applied_before_averaging_and_does_not_bridge_rejections(make_tracks, tracking_config): #noqa
     tracks = make_tracks({0: [(0, 20, 40), (1, 21, 40), (2, 25, 40), (3, 26, 40)]})
     config = replace(tracking_config, selection=replace(
         tracking_config.selection, min_speed=5, max_speed=15))
