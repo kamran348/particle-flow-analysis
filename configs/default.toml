@@ -3,7 +3,7 @@
 
 [video]
 # Input AVI/MP4/WMV path, relative to the working directory (normally project root).
-path = "data/raw/TACSI 1/TACSI_1_layer_1.avi"
+path = "data/raw/*"
 # First source frame to process; zero-based integer >= 0.
 start_frame = 0
 # Exclusive stop frame; 0 = end, otherwise greater than start_frame.

@@ -1,9 +1,13 @@
 import json
 from dataclasses import fields
+from datetime import datetime
+from pathlib import Path
 
-from PyQt6.QtCore import pyqtSignal
+import tomli_w
+from PyQt6.QtCore import QIODevice, QSaveFile, pyqtSignal
 from PyQt6.QtWidgets import (
     QComboBox,
+    QFileDialog,
     QHeaderView,
     QLabel,
     QLineEdit,
@@ -16,7 +20,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from particleflow.config import AppConfig, config_from_dict
+from particleflow.config import AppConfig, config_from_dict, load_config
 
 _SECTIONS = (
     "video",
@@ -93,51 +97,37 @@ class ParameterPanel(QWidget):
         layout.addWidget(self.tree, 1)
 
         # Convert the current configuration into a dict.
-        data = config.to_dict()
+        self._populate_tree(config)
 
+        button = QPushButton("Apply Parameters")
+        button.clicked.connect(self.apply_param)
+        layout.addWidget(button)
+
+    def _populate_tree(self, config: AppConfig) -> None:
+        self.readers.clear()
+        self.tree.clear()
+
+        data = config.to_dict()
         for section in _SECTIONS:
-            group = QTreeWidgetItem(
-                self.tree,
-                [section.title()],
-            )
+            group = QTreeWidgetItem(self.tree, [section.title()])
             group.setFirstColumnSpanned(True)
 
             font = group.font(0)
             font.setBold(True)
             group.setFont(0, font)
 
-            # Create individual parameters row
             for field in fields(getattr(config, section)):
                 key = field.name
-
                 if key == "path":
                     continue
 
-                label = _LABELS.get(
-                    key,
-                    key.replace("_", " ").capitalize(),
-                )
-
+                label = _LABELS.get(key, key.replace("_", " ").capitalize())
                 row = QTreeWidgetItem(group, [label])
-
-                editor, read = self._editor(
-                    key,
-                    data[section][key],
-                    field.default,
-                )
-
+                editor, read = self._editor(key, data[section][key], field.default)
                 self.tree.setItemWidget(row, 1, editor)
-
-                # Store a function for retrieving the value later
                 self.readers[section, key] = read
 
-            # Sets the first 3 categories by default
             group.setExpanded(section in _SECTIONS[:3])
-
-        button = QPushButton("Apply Parameters")
-        button.clicked.connect(self._apply)
-
-        layout.addWidget(button)
 
     def _editor(self, key, value, default):
         """Create an appropriate input widget for a parameter."""
@@ -227,16 +217,69 @@ class ParameterPanel(QWidget):
                 raise ValueError(f"{section}.{key}: {error}") from error
         return config_from_dict(data)
 
-    def _apply(self):
-        """Apply the edited parameters."""
+    def save_param(self) -> None:
+        """Save current parameters configuration as TOML."""
         try:
-            self.config = self.read_config()
-
+            config = self.read_config()
         except ValueError as error:
-            QMessageBox.warning(
-                self,
-                "Invalid Parameters",
-                str(error),
-            )
+            QMessageBox.warning(self, "Invalid Parameters", str(error))
             return
-        self.applied.emit(self.config)
+
+        timestamp = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
+        dialog = QFileDialog(self, "Save Config")
+        dialog.setAcceptMode(QFileDialog.AcceptMode.AcceptSave)
+        dialog.setNameFilter("TOML config (*.toml)")
+        dialog.setDefaultSuffix("toml")
+        config_dir = Path(__file__).resolve().parents[2] / "configs"
+        dialog.setDirectory(str(config_dir))
+        dialog.selectFile(f"{timestamp}.toml")
+
+        if not dialog.exec():
+            return
+
+        data = tomli_w.dumps(config.to_dict()).encode("utf-8")
+        output = QSaveFile(dialog.selectedFiles()[0])
+        if not output.open(QIODevice.OpenModeFlag.WriteOnly):
+            QMessageBox.critical(self, "Could Not Save Config!", output.errorString())
+            return
+
+        if output.write(data) != len(data):
+            error = output.errorString()
+            output.cancelWriting()
+            QMessageBox.critical(self, "Could Not Save Config!", error)
+            return
+
+        if not output.commit():
+            QMessageBox.critical(self, "Could Not Save Config!", output.errorString())
+
+
+    def load_param(self) -> None:
+        """Load a TOML configuration into the parameter panel."""
+        filename, _ = QFileDialog.getOpenFileName(
+            self,
+            "Load Config",
+            "configs",
+            "TOML config (*.toml)",
+        )
+        if not filename:
+            return
+
+        try:
+            config = load_config(filename)
+        except (OSError, ValueError, TypeError, OverflowError) as error:
+            QMessageBox.warning(self, "Could Not Load Config", str(error))
+            return
+
+        self._populate_tree(config)
+        self.config = config
+
+    def apply_param(self) -> None:
+        """Validate the current editor values and send them to MainWindow."""
+        try:
+            config = self.read_config()
+        except ValueError as error:
+            QMessageBox.warning(self, "Invalid Parameters", str(error))
+            return
+
+        self.config = config
+        self.applied.emit(config)

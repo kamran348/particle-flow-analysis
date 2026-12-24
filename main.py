@@ -29,7 +29,7 @@ def _video_paths(arguments: list[str] | None, default: Path) -> list[Path]:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Measure particles by size, brightness and speed (PTV).")  #noqa
+    parser = argparse.ArgumentParser(description="Measure particles by size, brightness and speed (PTV).")
     commands = parser.add_subparsers(dest="command", required=True)
     for name in ("analyze", "track"):
         command = commands.add_parser(name, help=(
@@ -63,7 +63,10 @@ def main() -> None:
             return
         if args.command == "flow":
             overrides = load_config(args.config) if args.config else None
-            summary = export_tracking_flow(args.tracking_dir, args.output, selection_config=overrides)
+            summary = export_tracking_flow(args.tracking_dir,
+                                           args.output,
+                                           selection_config=overrides)
+
             print(json.dumps(summary, indent=2, allow_nan=False))
             print(f"Saved outputs in: {args.output}")
             return
@@ -93,12 +96,14 @@ def main() -> None:
             used.add(name.casefold())
             names.append(name)
         failures = []
-        for path, name in zip(paths, names):
+        for path, name in zip(paths, names, strict=False):
             current = replace(config, video=replace(config.video, path=path))
             output = (Path(args.output) / name if args.output and len(paths) > 1
                       else Path(args.output) if args.output else Path("results") / name)
             try:
-                summary = run_pipeline(current, output, replay=args.replay or args.command == "track",
+                summary = run_pipeline(current,
+                                       output,
+                                       replay=args.replay or args.command == "track",
                                        trail_length=args.trail_length)
                 print(json.dumps(summary, indent=2, allow_nan=False))
                 print(f"Saved outputs in: {output}")

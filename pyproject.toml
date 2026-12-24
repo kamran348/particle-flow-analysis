@@ -16,6 +16,7 @@ dependencies = [
     "pandas>=2.0",
     "trackpy>=0.6,<0.8",
     "pyqt6",
+    "tomli-w",
     "dataclasses",
     "flake8",
 ]
